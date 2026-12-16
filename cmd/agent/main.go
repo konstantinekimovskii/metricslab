@@ -9,21 +9,13 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
 	cfg, err := config.ParseAgent(os.Args[1:])
 	if err != nil {
-		return err
+		log.Fatal(err)
 	}
 
 	collector := agent.NewCollector()
 	sender := agent.NewSender(cfg.ServerURL, nil)
 	runner := agent.NewRunner(cfg, collector, sender)
-
 	runner.Run()
-	return nil
 }
