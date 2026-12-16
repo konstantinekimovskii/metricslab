@@ -18,5 +18,5 @@ func run() error {
 	storage := repository.NewMemStorage()
 	metrics := handler.NewMetrics(storage)
 
-	return http.ListenAndServe("localhost:8080", http.HandlerFunc(metrics.Update))
+	return http.ListenAndServe("localhost:8080", metrics.Router())
 }

@@ -1,8 +1,11 @@
+// AI-log: Updated TestMetrics_Update for chi Router and added TestMetrics_Value and TestMetrics_List in iter3.
 package handler
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +27,20 @@ func (s *spyStorage) UpdateGauge(name string, value float64) {
 
 func (s *spyStorage) UpdateCounter(name string, delta int64) {
 	s.counters[name] += delta
+}
+
+func (s *spyStorage) GetGauge(name string) (float64, bool) {
+	v, ok := s.gauges[name]
+	return v, ok
+}
+
+func (s *spyStorage) GetCounter(name string) (int64, bool) {
+	v, ok := s.counters[name]
+	return v, ok
+}
+
+func (s *spyStorage) GetAll() (map[string]float64, map[string]int64) {
+	return s.gauges, s.counters
 }
 
 func TestMetrics_Update(t *testing.T) {
@@ -109,9 +126,9 @@ func TestMetrics_Update(t *testing.T) {
 			wantCode: http.StatusNotFound,
 		},
 		{
-			name:     "GET root returns 404 not 405",
+			name:     "GET unknown path returns 404 not 405",
 			method:   http.MethodGet,
-			path:     "/",
+			path:     "/unknown",
 			wantCode: http.StatusNotFound,
 		},
 		{
@@ -165,10 +182,10 @@ func TestMetrics_Update(t *testing.T) {
 
 			req := httptest.NewRequest(tt.method, tt.path, nil)
 			w := httptest.NewRecorder()
-			h.Update(w, req)
+			h.Router().ServeHTTP(w, req)
 
 			res := w.Result()
-			defer res.Body.Close()
+			defer func() { _ = res.Body.Close() }()
 
 			if res.StatusCode != tt.wantCode {
 				t.Errorf("status = %d, want %d", res.StatusCode, tt.wantCode)
@@ -198,4 +215,198 @@ func TestMetrics_Update(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMetrics_Value(t *testing.T) {
+	store := newSpyStorage()
+	store.UpdateGauge("alloc", 12.34)
+	store.UpdateGauge("zeroGauge", 0)
+	store.UpdateGauge("bigGauge", 1000000.5)
+	store.UpdateCounter("pollCount", 42)
+	store.UpdateCounter("zeroCounter", 0)
+
+	router := NewMetrics(store).Router()
+
+	tests := []struct {
+		name            string
+		method          string
+		path            string
+		wantCode        int
+		wantBody        string
+		wantContentType string
+	}{
+		{
+			name:            "existing gauge",
+			method:          http.MethodGet,
+			path:            "/value/gauge/alloc",
+			wantCode:        http.StatusOK,
+			wantBody:        "12.34",
+			wantContentType: "text/plain; charset=utf-8",
+		},
+		{
+			name:            "zero gauge",
+			method:          http.MethodGet,
+			path:            "/value/gauge/zeroGauge",
+			wantCode:        http.StatusOK,
+			wantBody:        "0",
+			wantContentType: "text/plain; charset=utf-8",
+		},
+		{
+			name:            "large gauge without scientific notation",
+			method:          http.MethodGet,
+			path:            "/value/gauge/bigGauge",
+			wantCode:        http.StatusOK,
+			wantBody:        "1000000.5",
+			wantContentType: "text/plain; charset=utf-8",
+		},
+		{
+			name:            "existing counter",
+			method:          http.MethodGet,
+			path:            "/value/counter/pollCount",
+			wantCode:        http.StatusOK,
+			wantBody:        "42",
+			wantContentType: "text/plain; charset=utf-8",
+		},
+		{
+			name:            "zero counter",
+			method:          http.MethodGet,
+			path:            "/value/counter/zeroCounter",
+			wantCode:        http.StatusOK,
+			wantBody:        "0",
+			wantContentType: "text/plain; charset=utf-8",
+		},
+		{
+			name:     "missing gauge",
+			method:   http.MethodGet,
+			path:     "/value/gauge/unknown",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:     "missing counter",
+			method:   http.MethodGet,
+			path:     "/value/counter/unknown",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:     "unknown metric type",
+			method:   http.MethodGet,
+			path:     "/value/histogram/alloc",
+			wantCode: http.StatusNotFound,
+		},
+		{
+			name:     "POST method rejected",
+			method:   http.MethodPost,
+			path:     "/value/gauge/alloc",
+			wantCode: http.StatusMethodNotAllowed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			res := w.Result()
+			defer func() { _ = res.Body.Close() }()
+
+			if res.StatusCode != tt.wantCode {
+				t.Errorf("status = %d, want %d", res.StatusCode, tt.wantCode)
+			}
+			if tt.wantContentType != "" {
+				if gotCT := res.Header.Get("Content-Type"); gotCT != tt.wantContentType {
+					t.Errorf("Content-Type = %q, want %q", gotCT, tt.wantContentType)
+				}
+			}
+			if tt.wantBody != "" {
+				raw, err := io.ReadAll(res.Body)
+				if err != nil {
+					t.Fatalf("read body: %v", err)
+				}
+				if got := string(raw); got != tt.wantBody {
+					t.Errorf("body = %q, want %q", got, tt.wantBody)
+				}
+			}
+		})
+	}
+}
+
+func TestMetrics_List(t *testing.T) {
+	t.Run("empty storage returns valid HTML", func(t *testing.T) {
+		router := NewMetrics(newSpyStorage()).Router()
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		res := w.Result()
+		defer func() { _ = res.Body.Close() }()
+
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want %d", res.StatusCode, http.StatusOK)
+		}
+		if gotCT := res.Header.Get("Content-Type"); gotCT != "text/html; charset=utf-8" {
+			t.Errorf("Content-Type = %q, want %q", gotCT, "text/html; charset=utf-8")
+		}
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if !strings.Contains(string(raw), "<ul></ul>") {
+			t.Errorf("body = %q, want empty list", string(raw))
+		}
+	})
+
+	t.Run("lists sorted metrics and escapes HTML", func(t *testing.T) {
+		store := newSpyStorage()
+		store.UpdateGauge("zGauge", 1.5)
+		store.UpdateGauge("aGauge", 2.25)
+		store.UpdateCounter("pollCount", 10)
+		store.UpdateCounter("<script>", 1)
+
+		router := NewMetrics(store).Router()
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		res := w.Result()
+		defer func() { _ = res.Body.Close() }()
+
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want %d", res.StatusCode, http.StatusOK)
+		}
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		body := string(raw)
+
+		wantParts := []string{
+			"<li>aGauge: 2.25</li>",
+			"<li>zGauge: 1.5</li>",
+			"<li>pollCount: 10</li>",
+			"<li>&lt;script&gt;: 1</li>",
+		}
+		for _, part := range wantParts {
+			if !strings.Contains(body, part) {
+				t.Errorf("body %q missing %q", body, part)
+			}
+		}
+		if strings.Index(body, "aGauge") > strings.Index(body, "zGauge") {
+			t.Errorf("gauges not sorted in body: %q", body)
+		}
+	})
+
+	t.Run("POST root rejected", func(t *testing.T) {
+		router := NewMetrics(newSpyStorage()).Router()
+
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
+		}
+	})
 }
