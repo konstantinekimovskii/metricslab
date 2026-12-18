@@ -1,11 +1,11 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	models "github.com/konstantinekimovskii/metricslab/internal/model"
@@ -24,7 +24,6 @@ func NewSender(serverURL string, client *http.Client) *Sender {
 	if client == nil {
 		client = &http.Client{Timeout: defaultRequestTimeout}
 	}
-	serverURL = strings.TrimRight(serverURL, "/")
 	return &Sender{
 		serverURL: serverURL,
 		client:    client,
@@ -32,16 +31,16 @@ func NewSender(serverURL string, client *http.Client) *Sender {
 }
 
 // Send reports all gauges and counters in snapshot to the server.
-func (s *Sender) Send(snapshot Snapshot) error {
+func (s *Sender) Send(ctx context.Context, snapshot Snapshot) error {
 	for name, val := range snapshot.Gauges {
-		err := s.sendMetric(models.Gauge, name, strconv.FormatFloat(val, 'f', -1, 64))
+		err := s.sendMetric(ctx, models.Gauge, name, strconv.FormatFloat(val, 'f', -1, 64))
 		if err != nil {
 			return err
 		}
 	}
 
 	for name, val := range snapshot.Counters {
-		err := s.sendMetric(models.Counter, name, strconv.FormatInt(val, 10))
+		err := s.sendMetric(ctx, models.Counter, name, strconv.FormatInt(val, 10))
 		if err != nil {
 			return err
 		}
@@ -49,9 +48,9 @@ func (s *Sender) Send(snapshot Snapshot) error {
 	return nil
 }
 
-func (s *Sender) sendMetric(metricType, name, value string) error {
+func (s *Sender) sendMetric(ctx context.Context, metricType, name, value string) error {
 	url := fmt.Sprintf("%s/update/%s/%s/%s", s.serverURL, metricType, name, value)
-	req, err := http.NewRequest(http.MethodPost, url, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("create request for %s/%s: %w", metricType, name, err)
 	}
@@ -60,7 +59,7 @@ func (s *Sender) sendMetric(metricType, name, value string) error {
 	if err != nil {
 		return fmt.Errorf("send metric %s/%s: %w", metricType, name, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %d for %s/%s", resp.StatusCode, metricType, name)

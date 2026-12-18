@@ -4,9 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
+)
+
+const (
+	defaultPollIntervalSec   = 2
+	defaultReportIntervalSec = 10
 )
 
 // Agent holds runtime configuration for the metrics agent.
@@ -26,8 +30,8 @@ func ParseAgent(args []string) (Agent, error) {
 
 	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
 	fs.StringVar(&addr, "a", defaultServerAddr, "HTTP server endpoint address")
-	fs.IntVar(&pollSec, "p", 2, "poll interval in seconds")
-	fs.IntVar(&reportSec, "r", 10, "report interval in seconds")
+	fs.IntVar(&pollSec, "p", defaultPollIntervalSec, "poll interval in seconds")
+	fs.IntVar(&reportSec, "r", defaultReportIntervalSec, "report interval in seconds")
 	if err := fs.Parse(args); err != nil {
 		return Agent{}, err
 	}
@@ -53,20 +57,14 @@ func ParseAgent(args []string) (Agent, error) {
 	}, nil
 }
 
-// normalizeServerURL ensures addr has an HTTP scheme and no trailing slash.
+// normalizeServerURL prepends http:// if no scheme is present and trims trailing slashes.
 func normalizeServerURL(addr string) (string, error) {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		return "", errors.New("server address is required")
 	}
-	if strings.HasPrefix(addr, ":") {
-		addr = "http://localhost" + addr
-	} else if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
+	if !strings.Contains(addr, "://") {
 		addr = "http://" + addr
-	}
-	u, err := url.Parse(addr)
-	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid server address %q", addr)
 	}
 	return strings.TrimRight(addr, "/"), nil
 }

@@ -1,9 +1,11 @@
-// AI-log: Added unit tests for GetGauge, GetCounter, and GetAll in iter3.
-package repository
+package repository_test
 
 import (
 	"maps"
+	"sync"
 	"testing"
+
+	"github.com/konstantinekimovskii/metricslab/internal/repository"
 )
 
 func TestMemStorage_UpdateGauge(t *testing.T) {
@@ -26,17 +28,17 @@ func TestMemStorage_UpdateGauge(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewMemStorage()
+			s := repository.NewMemStorage()
 			for _, v := range tt.writes {
 				s.UpdateGauge("alloc", v)
 			}
 
-			got, ok := s.gauges["alloc"]
+			got, ok := s.GetGauge("alloc")
 			if !ok {
 				t.Fatalf("gauge %q not stored", "alloc")
 			}
 			if got != tt.want {
-				t.Errorf("gauges[%q] = %g, want %g", "alloc", got, tt.want)
+				t.Errorf("GetGauge(%q) = %g, want %g", "alloc", got, tt.want)
 			}
 		})
 	}
@@ -67,24 +69,24 @@ func TestMemStorage_UpdateCounter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewMemStorage()
+			s := repository.NewMemStorage()
 			for _, d := range tt.deltas {
 				s.UpdateCounter("pollCount", d)
 			}
 
-			got, ok := s.counters["pollCount"]
+			got, ok := s.GetCounter("pollCount")
 			if !ok {
 				t.Fatalf("counter %q not stored", "pollCount")
 			}
 			if got != tt.want {
-				t.Errorf("counters[%q] = %d, want %d", "pollCount", got, tt.want)
+				t.Errorf("GetCounter(%q) = %d, want %d", "pollCount", got, tt.want)
 			}
 		})
 	}
 }
 
 func TestMemStorage_GetGauge(t *testing.T) {
-	s := NewMemStorage()
+	s := repository.NewMemStorage()
 	s.UpdateGauge("alloc", 12.5)
 	s.UpdateGauge("zero", 0)
 
@@ -110,7 +112,7 @@ func TestMemStorage_GetGauge(t *testing.T) {
 }
 
 func TestMemStorage_GetCounter(t *testing.T) {
-	s := NewMemStorage()
+	s := repository.NewMemStorage()
 	s.UpdateCounter("pollCount", 5)
 	s.UpdateCounter("zero", 0)
 
@@ -136,7 +138,7 @@ func TestMemStorage_GetCounter(t *testing.T) {
 }
 
 func TestMemStorage_GetAll(t *testing.T) {
-	s := NewMemStorage()
+	s := repository.NewMemStorage()
 	s.UpdateGauge("alloc", 42.5)
 	s.UpdateCounter("pollCount", 7)
 
@@ -159,5 +161,34 @@ func TestMemStorage_GetAll(t *testing.T) {
 	}
 	if got, _ := s.GetCounter("pollCount"); got != 7 {
 		t.Errorf("internal counter mutated: got %d, want 7", got)
+	}
+}
+
+func TestMemStorage_ConcurrentAccess(t *testing.T) {
+	const (
+		workers    = 16
+		iterations = 200
+	)
+
+	s := repository.NewMemStorage()
+	var wg sync.WaitGroup
+
+	for range workers {
+		wg.Go(func() {
+			for i := range iterations {
+				s.UpdateGauge("alloc", float64(i))
+				s.UpdateCounter("pollCount", 1)
+				_, _ = s.GetGauge("alloc")
+				_, _ = s.GetCounter("pollCount")
+				_, _ = s.GetAll()
+			}
+		})
+	}
+	wg.Wait()
+
+	wantCounter := int64(workers * iterations)
+	got, ok := s.GetCounter("pollCount")
+	if !ok || got != wantCounter {
+		t.Errorf("GetCounter(%q) = (%d, %v), want (%d, true)", "pollCount", got, ok, wantCounter)
 	}
 }

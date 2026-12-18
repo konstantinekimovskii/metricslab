@@ -1,5 +1,4 @@
-// AI-log: Updated TestMetrics_Update for chi Router and added TestMetrics_Value and TestMetrics_List in iter3.
-package handler
+package handler_test
 
 import (
 	"io"
@@ -7,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/konstantinekimovskii/metricslab/internal/handler"
 )
 
 type spyStorage struct {
@@ -178,9 +179,9 @@ func TestMetrics_Update(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newSpyStorage()
-			h := NewMetrics(store)
+			h := handler.NewMetrics(store)
 
-			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil)
 			w := httptest.NewRecorder()
 			h.Router().ServeHTTP(w, req)
 
@@ -225,7 +226,7 @@ func TestMetrics_Value(t *testing.T) {
 	store.UpdateCounter("pollCount", 42)
 	store.UpdateCounter("zeroCounter", 0)
 
-	router := NewMetrics(store).Router()
+	router := handler.NewMetrics(store).Router()
 
 	tests := []struct {
 		name            string
@@ -303,7 +304,7 @@ func TestMetrics_Value(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
@@ -333,9 +334,9 @@ func TestMetrics_Value(t *testing.T) {
 
 func TestMetrics_List(t *testing.T) {
 	t.Run("empty storage returns valid HTML", func(t *testing.T) {
-		router := NewMetrics(newSpyStorage()).Router()
+		router := handler.NewMetrics(newSpyStorage()).Router()
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
@@ -364,9 +365,9 @@ func TestMetrics_List(t *testing.T) {
 		store.UpdateCounter("pollCount", 10)
 		store.UpdateCounter("<script>", 1)
 
-		router := NewMetrics(store).Router()
+		router := handler.NewMetrics(store).Router()
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
@@ -399,9 +400,9 @@ func TestMetrics_List(t *testing.T) {
 	})
 
 	t.Run("POST root rejected", func(t *testing.T) {
-		router := NewMetrics(newSpyStorage()).Router()
+		router := handler.NewMetrics(newSpyStorage()).Router()
 
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 

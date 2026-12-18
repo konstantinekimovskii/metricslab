@@ -43,7 +43,7 @@ func (h *Metrics) Router() http.Handler {
 	return r
 }
 
-// Update handles POST /update/<type>/<name>/<value> requests.
+// Update handles POST /update/{type}/{name}/{value} requests.
 func (h *Metrics) Update(w http.ResponseWriter, r *http.Request) {
 	metricType := chi.URLParam(r, "type")
 	name := chi.URLParam(r, "name")
@@ -84,11 +84,6 @@ func (h *Metrics) Update(w http.ResponseWriter, r *http.Request) {
 func (h *Metrics) Value(w http.ResponseWriter, r *http.Request) {
 	metricType := chi.URLParam(r, "type")
 	name := chi.URLParam(r, "name")
-
-	if name == "" {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
 
 	var body string
 
