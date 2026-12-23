@@ -43,6 +43,11 @@ func NewRunner(
 
 // Run executes the poll and report loop until ctx is canceled.
 func (r *Runner) Run(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	r.collector.Poll()
+
 	pollTicker := time.NewTicker(r.pollInterval)
 	defer pollTicker.Stop()
 

@@ -22,6 +22,12 @@ func (c *fakeCollector) Poll() {
 }
 
 func (c *fakeCollector) Snapshot() agent.Snapshot {
+	if c.polls == 0 {
+		return agent.Snapshot{
+			Gauges:   map[string]float64{},
+			Counters: map[string]int64{},
+		}
+	}
 	return agent.Snapshot{
 		Gauges:   map[string]float64{"Alloc": 42},
 		Counters: map[string]int64{"PollCount": c.pending},
@@ -115,6 +121,15 @@ func TestRunner_ReportsIndependentOfLongPollInterval(t *testing.T) {
 	if sender.calls != 2 {
 		t.Errorf("Send calls = %d, want 2", sender.calls)
 	}
+	if collector.polls != 1 {
+		t.Errorf("Poll calls = %d, want 1 (initial poll before loop)", collector.polls)
+	}
+	if got := sender.sent[0].Counters["PollCount"]; got != 1 {
+		t.Errorf("first Send PollCount = %d, want 1", got)
+	}
+	if len(sender.sent[0].Gauges) == 0 {
+		t.Error("first Send Gauges is empty, want collected metrics")
+	}
 	if collector.resets != 2 {
 		t.Errorf("ResetPollCount calls = %d, want 2", collector.resets)
 	}
@@ -150,7 +165,7 @@ func TestRunner_CancelsPromptlyWhileIdle(t *testing.T) {
 	if elapsed := time.Since(start); elapsed >= 200*time.Millisecond {
 		t.Errorf("Run took %v after 20ms ctx timeout, want prompt exit from select", elapsed)
 	}
-	if collector.polls != 0 || sender.calls != 0 {
-		t.Errorf("unexpected ticker activity before cancel: polls=%d calls=%d", collector.polls, sender.calls)
+	if collector.polls != 1 || sender.calls != 0 {
+		t.Errorf("unexpected activity before cancel: polls=%d calls=%d, want polls=1 calls=0", collector.polls, sender.calls)
 	}
 }
